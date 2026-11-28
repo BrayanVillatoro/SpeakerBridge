@@ -64,7 +64,11 @@ RETRY_SECONDS = 10              # min gap between "play" commands / discovery pa
 
 soco.config.REQUEST_TIMEOUT = 4.0
 
-log_file = open(HERE / "speaker_bridge.log", "w", buffering=1, encoding="utf-8")
+RESTARTED = os.environ.pop("SB_RESTARTED", None) == "1"   # started by restart_app()
+
+# a restart keeps the log, so what went wrong before it can still be read
+log_file = open(HERE / "speaker_bridge.log", "a" if RESTARTED else "w",
+                buffering=1, encoding="utf-8")
 
 
 def log(msg):
@@ -487,6 +491,45 @@ def quit_app(icon=None, item=None):
     os._exit(0)
 
 
+restart_lock = threading.Lock()   # only one restart at a time
+
+
+def restart_app(icon=None, item=None, reason="chosen in the tray menu"):
+    """Start a fresh copy of Speaker Bridge and end this one. The Sonos is
+    not told to stop: the new copy takes it over if sound is still playing."""
+    if not restart_lock.acquire(blocking=False):
+        return
+    log(f"restarting ({reason})")
+    try:
+        import subprocess
+        subprocess.Popen(
+            [sys.executable, str(Path(__file__).resolve()), *sys.argv[1:]],
+            cwd=str(HERE), env=dict(os.environ, SB_RESTARTED="1"))
+    except Exception as e:
+        log(f"restart failed: {e}")
+        restart_lock.release()
+        return
+    try:
+        if tray is not None:
+            tray.visible = False   # or the old icon lingers next to the new one
+    except Exception:
+        pass
+    os._exit(0)
+
+
+def crashed(where, error):
+    """Something failed that nothing else handles: log it and restart, after
+    a pause so a failure that repeats can't restart in a tight loop."""
+    import traceback
+    details = "".join(traceback.format_exception(type(error), error, error.__traceback__))
+    log(f"{where} crashed; restarting in 10 seconds\n{details.rstrip()}")
+    time.sleep(10)
+    restart_app(reason=f"{where} crashed")
+
+
+threading.excepthook = lambda args: crashed(f"thread '{args.thread.name}'", args.exc_value)
+
+
 START_MENU_LINK = (Path(os.environ.get("APPDATA", "")) / "Microsoft" / "Windows"
                    / "Start Menu" / "Programs" / "Speaker Bridge.lnk")
 
@@ -577,22 +620,29 @@ def run_tray():
                  else f"Volume: {volume}%{' (muted)' if muted else ''}",
                  Menu(*[level_item(level) for level in range(100, -1, -10)])),
         Menu.SEPARATOR,
+        MenuItem("Restart", restart_app),
         MenuItem("Quit", quit_app)))
     tray.run()
 
 
 def main():
-    try:
-        server = ThreadingHTTPServer(("0.0.0.0", PORT), StreamHandler)
-    except OSError as e:
-        log(f"port {PORT} is in use (is Speaker Bridge already running?): {e}")
-        sys.exit(1)
+    attempts = 10 if RESTARTED else 1   # the copy we replace may still be closing
+    for attempt in range(attempts):
+        try:
+            server = ThreadingHTTPServer(("0.0.0.0", PORT), StreamHandler)
+            break
+        except OSError as e:
+            if attempt == attempts - 1:
+                log(f"port {PORT} is in use (is Speaker Bridge already running?): {e}")
+                sys.exit(1)
+            time.sleep(0.5)
     server.daemon_threads = True
-    threading.Thread(target=server.serve_forever, daemon=True).start()
-    threading.Thread(target=capture_loop, daemon=True).start()
-    threading.Thread(target=control_loop, daemon=True).start()
-    threading.Thread(target=windows_volume_loop, daemon=True).start()
-    log("started")
+    for name, target in (("HTTP server", server.serve_forever),
+                         ("capture", capture_loop),
+                         ("Sonos control", control_loop),
+                         ("Windows volume", windows_volume_loop)):
+        threading.Thread(target=target, name=name, daemon=True).start()
+    log("restarted" if RESTARTED else "started")
     try:
         run_tray()
     except Exception as e:
@@ -601,4 +651,7 @@ def main():
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        main()
+    except Exception as e:
+        crashed("Speaker Bridge", e)

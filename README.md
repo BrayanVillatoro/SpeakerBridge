@@ -68,6 +68,10 @@ to open it.
   slider, the volume keys and mute control the Sonos. Changing the volume in
   the Sonos app or the tray menu (right-click the icon > **Volume**) moves
   the Windows slider to match. Every ticked speaker is set to the same level.
+- **Restart:** if something stops working, right-click the tray icon >
+  **Restart**. Speaker Bridge closes and starts again, and carries on playing
+  if sound is still going to the cable. It also restarts by itself if part of
+  it crashes.
 - **Quit:** right-click the tray icon > **Quit**.
 - **Start it again:** open the Start menu, type **Speaker Bridge** and press
   Enter. No window opens; the icon comes back in the system tray. To pin it,
