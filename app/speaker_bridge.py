@@ -620,7 +620,8 @@ def run_tray():
                  else f"Volume: {volume}%{' (muted)' if muted else ''}",
                  Menu(*[level_item(level) for level in range(100, -1, -10)])),
         Menu.SEPARATOR,
-        MenuItem("Restart", restart_app),
+        # wrapped: pystray refuses a function that takes more than (icon, item)
+        MenuItem("Restart", lambda icon, item: restart_app()),
         MenuItem("Quit", quit_app)))
     tray.run()
 
